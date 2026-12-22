@@ -30,8 +30,7 @@ their `.proto` files via `prost-build` 0.14, which does **not** vendor a
 `libsignal-protocol`'s `build.rs` with "Could not find `protoc`".
 
 - macOS (local): `brew install protobuf`
-- Debian/Ubuntu (CI): `apt-get install -y protobuf-compiler`
-- GitHub Actions: `arduino/setup-protoc` (or the `apt` package above)
+- Debian/Ubuntu (including GitHub Actions): `sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler`. CI records `/usr/bin/protoc --version` and sets `PROTOC=/usr/bin/protoc` for the Rust build.
 
 If `protoc` is installed somewhere off `PATH`, point the build at it with the
 `PROTOC` environment variable.

@@ -37,9 +37,11 @@ jobs:
           check-latest: true
 
       - name: install protoc
-        uses: arduino/setup-protoc@v3
-        with:
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends protobuf-compiler
+          /usr/bin/protoc --version
+          echo "PROTOC=/usr/bin/protoc" >> "$GITHUB_ENV"
 
       - uses: Swatinem/rust-cache@v2
         with:

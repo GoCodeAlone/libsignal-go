@@ -42,9 +42,11 @@ jobs:
       # (see compat/rust-harness/README.md). Without it the harness build fails
       # at "Could not find `protoc`".
       - name: install protoc
-        uses: arduino/setup-protoc@v3
-        with:
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends protobuf-compiler
+          /usr/bin/protoc --version
+          echo "PROTOC=/usr/bin/protoc" >> "$GITHUB_ENV"
 
       # No explicit toolchain action: the harness directory's rust-toolchain.toml
       # pins the channel, and rustup (preinstalled on ubuntu-latest) fetches it
