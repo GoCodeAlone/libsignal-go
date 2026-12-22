@@ -184,6 +184,13 @@ func Decrypt(
 	sessionStore Store,
 	rng io.Reader,
 ) ([]byte, error) {
+	if ciphertext == nil {
+		return nil, fmt.Errorf("%w: missing signal message", ErrInvalidMessage)
+	}
+	// Keep one immutable message value across application store/RNG callbacks.
+	snapshot := *ciphertext
+	ciphertext = &snapshot
+
 	record, err := sessionStore.LoadSession(ctx, remoteAddress)
 	if err != nil {
 		return nil, fmt.Errorf("session: load session: %w", err)
