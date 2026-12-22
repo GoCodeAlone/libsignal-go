@@ -2,39 +2,46 @@
 # Copyright 2026 libsignal-go contributors.
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Weekly upstream release monitor. When signalapp/libsignal publishes a newer
-# release than the pinned compat harness, this workflow refreshes the harness
-# tag/lock/vectors and opens an auto-merge PR. A green PR means the pure-Go port
-# still agrees with upstream on the covered compatibility surface; a red PR is
-# the work queue for required porting changes.
+# Weekly upstream release monitor. Build upstream in a read-only job; a
+# separate publisher reconstructs the metadata and imports only validated
+# compatibility data before requesting a normal, checked PR.
 
 name: upstream-pin
 
 on:
   schedule:
-    # Mondays 08:00 UTC, after compat-drift has had a chance to report.
     - cron: "0 8 * * 1"
   workflow_dispatch:
     inputs:
       upstream_tag:
-        description: "Optional signalapp/libsignal tag to pin, for example v0.96.4"
+        description: "Optional signalapp/libsignal release tag, for example v0.104.0"
         required: false
         type: string
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
+
+concurrency:
+  group: upstream-pin
+  cancel-in-progress: false
 
 jobs:
-  update:
+  generate:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.generate.outputs.changed }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           check-latest: true
+          cache: false
 
       - name: install protoc
         run: |
@@ -43,52 +50,135 @@ jobs:
           /usr/bin/protoc --version
           echo "PROTOC=/usr/bin/protoc" >> "$GITHUB_ENV"
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: compat/rust-harness
-
-      - name: require automation token
-        env:
-          GH_MANAGEMENT_TOKEN: ${{ secrets.GH_MANAGEMENT_TOKEN }}
-        run: |
-          if [ -z "${GH_MANAGEMENT_TOKEN:-}" ]; then
-            echo "::error::GH_MANAGEMENT_TOKEN is required so the generated PR triggers required checks and can auto-merge"
-            exit 1
-          fi
-
       - name: update compat harness pin
+        id: generate
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           UPSTREAM_TAG: ${{ inputs.upstream_tag }}
-        run: scripts/update-upstream-pin.sh
+        run: |
+          set -euo pipefail
+          scripts/update-upstream-pin.sh
+          if git diff --quiet HEAD; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag="$(sed -nE '/^upstream_tag = /s/.*"([^"]+)".*/\1/p' compat/rust-harness/Cargo.toml)"
+          rev="$(sed -nE '/^libsignal-protocol = /s/.*rev = "([0-9a-f]+)".*/\1/p' compat/rust-harness/Cargo.toml)"
+          go run ./scripts/upstream-pin-handoff collect "$GITHUB_SHA" "$tag" "$rev" > "$RUNNER_TEMP/upstream-pin.json"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: upload inert compatibility data
+        if: steps.generate.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upstream-pin-data
+          path: ${{ runner.temp }}/upstream-pin.json
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: github.ref == 'refs/heads/main' && needs.generate.outputs.changed == 'true'
+    needs: generate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          cache: false
+
+      - name: download inert compatibility data
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: upstream-pin-data
+          path: ${{ runner.temp }}/upstream-pin-handoff
+
+      - name: verify base and reconstruct authorized change
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/GoCodeAlone/libsignal-go/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          # No Cargo or generated code is run here. Resolve the official
+          # upstream tag again; if it moved between jobs, fail closed.
+          UPSTREAM_METADATA_ONLY=1 scripts/update-upstream-pin.sh
+          tag="$(sed -nE '/^upstream_tag = /s/.*"([^"]+)".*/\1/p' compat/rust-harness/Cargo.toml)"
+          rev="$(sed -nE '/^libsignal-protocol = /s/.*rev = "([0-9a-f]+)".*/\1/p' compat/rust-harness/Cargo.toml)"
+          input="$RUNNER_TEMP/upstream-pin-handoff/upstream-pin.json"
+          test -f "$input" && test ! -L "$input"
+          test "$(find "$RUNNER_TEMP/upstream-pin-handoff" -mindepth 1 -maxdepth 1 | wc -l)" -eq 1
+          go run ./scripts/upstream-pin-handoff apply "$GITHUB_SHA" "$tag" "$rev" < "$input"
+          test -n "$(git diff --name-only HEAD)"
+          test -z "$(git diff --summary HEAD)"
+          test -z "$(git ls-files --others --exclude-standard)"
+          git diff --check HEAD
+          test "$(gh api repos/GoCodeAlone/libsignal-go/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+
+      - name: create short-lived repository-scoped App token
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.LIBSIGNAL_UPSTREAM_APP_CLIENT_ID }}
+          owner: GoCodeAlone
+          repositories: libsignal-go
+          permission-contents: write
+          permission-pull-requests: write
 
       - name: create compatibility PR
         id: cpr
-        uses: peter-evans/create-pull-request@v8
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8
         with:
-          token: ${{ secrets.GH_MANAGEMENT_TOKEN }}
+          token: ${{ steps.app.outputs.token }}
+          base: main
           branch: automation/upstream-libsignal-pin
+          sign-commits: true
+          add-paths: |
+            README.md
+            compat/README.md
+            compat/coverage_manifest.json
+            compat/coverage_manifest_test.go
+            proofreport/report_test.go
+            accountkeys/accountkeys_test.go
+            usernames/usernames_test.go
+            compat/rust-harness/README.md
+            compat/rust-harness/Cargo.toml
+            compat/session_interop_test.go
+            compat/rust-harness/Cargo.lock
+            compat/vectors/curve.json
+            compat/vectors/kem-decaps.json
+            compat/vectors/hkdf.json
+            compat/vectors/messages.json
+            compat/vectors/fingerprint.json
+            compat/vectors/sessions.json
+            compat/vectors/groups.json
+            compat/vectors/sealedsender.json
+            compat/vectors/username-links.json
           delete-branch: true
           commit-message: "chore: re-pin compat harness to upstream libsignal"
           title: "chore: re-pin compat harness to latest upstream libsignal"
           body: |
             Automated upstream compatibility refresh.
 
-            This PR was produced by `.github/workflows/upstream-pin.yml`.
+            The read-only build refreshes the Rust harness pin, lockfile and
+            vectors, and runs vector consumption, interop and proof report
+            checks via proofreport.Report(). The separate publisher independently resolves the upstream
+            release and imports only bounded compatibility data.
 
-            The updater:
-            - refreshes `compat/rust-harness` to the latest `signalapp/libsignal` release tag
-            - updates `compat/rust-harness/Cargo.lock`
-            - regenerates all committed `compat/vectors/*.json`
-            - runs vector consumption tests and live Rust-harness interop tests
-            - runs proof report checks via `proofreport.Report()` so deferred and vector-backed coverage rows stay aligned with the upstream pin
-
-            If CI stays green, the PR is safe to auto-merge. If CI fails, treat
-            this PR as the manual porting queue for upstream compatibility drift.
+            All normal required checks must pass before merge.
 
       - name: request auto-merge
         if: steps.cpr.outputs.pull-request-number != ''
         env:
-          GH_TOKEN: ${{ secrets.GH_MANAGEMENT_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           PR_NUMBER: ${{ steps.cpr.outputs.pull-request-number }}
         run: gh pr merge "$PR_NUMBER" --auto --squash --delete-branch

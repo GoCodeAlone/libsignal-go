@@ -48,11 +48,11 @@ printf '%s\n' '{"packages":[{"name":"rust-harness","metadata":{"libsignal":{"ups
 	return root, script
 }
 
-func runUpstreamPin(t *testing.T, root, script, tag string) ([]byte, error) {
+func runUpstreamPin(t *testing.T, root, script, tag string, extraEnv ...string) ([]byte, error) {
 	t.Helper()
 	binDir := filepath.Join(root, "bin")
 	cmd := exec.CommandContext(t.Context(), "bash", script, tag) // #nosec G204 -- local updater and fixed test tags.
-	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = append(append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH")), extraEnv...)
 	return cmd.CombinedOutput()
 }
 
@@ -93,7 +93,7 @@ func TestUpstreamPinMovesAllImmutableDependencies(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(file, nil, 0o600); err != nil {
+		if err := os.WriteFile(file, []byte("v0.104.0"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -128,5 +128,35 @@ esac
 	}
 	if strings.Count(string(updated), next) != 3 || strings.Contains(string(updated), current) || !strings.Contains(string(updated), `upstream_tag = "v0.105.0"`) {
 		t.Fatal("updater did not move all three libsignal revisions and release metadata together")
+	}
+	// Rewind the trusted manifest and replay only deterministic metadata.
+	if err := os.WriteFile(filepath.Join(root, "compat", "rust-harness", "Cargo.toml"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cargoPath, []byte("#!/bin/sh\nexit 88\n"), 0700); err != nil { // #nosec G306 -- owner-only executable mock in the test-owned bin directory.
+		t.Fatal(err)
+	}
+	out, err = runUpstreamPin(t, root, script, "v0.105.0", "UPSTREAM_METADATA_ONLY=1")
+	if err != nil {
+		t.Fatalf("trusted publisher unexpectedly ran Cargo or failed metadata: %v\n%s", err, out)
+	}
+	replayed, err := os.ReadFile(filepath.Join(root, "compat", "rust-harness", "Cargo.toml")) // #nosec G304 -- fixed child path in the test-owned temporary directory.
+	if err != nil || !bytes.Equal(replayed, updated) {
+		t.Fatal("trusted metadata replay differs from generation")
+	}
+	for _, name := range []string{".github/workflows/compat.yml", ".github/workflows/compat-drift.yml"} {
+		raw, err := os.ReadFile(filepath.Join(root, name)) // #nosec G304 -- fixed workflow fixture paths in the test-owned directory.
+		if err != nil || string(raw) != "v0.104.0" {
+			t.Fatal("updater modified workflow files")
+		}
+	}
+}
+
+func TestUpstreamPinRejectsNonReleaseTags(t *testing.T) {
+	root, script := upstreamPinFixture(t, `libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.104.0"}`)
+	for _, tag := range []string{"v0.105.0/../../", "v0.105.0\nworkflow", "v0.105.0-beta"} {
+		if _, err := runUpstreamPin(t, root, script, tag); err == nil {
+			t.Fatalf("accepted invalid tag %q", tag)
+		}
 	}
 }

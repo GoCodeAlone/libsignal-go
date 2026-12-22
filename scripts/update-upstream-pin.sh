@@ -25,13 +25,10 @@ if [ -z "$requested_tag" ]; then
 	requested_tag="$(gh release view --repo "$upstream_repo" --json tagName --jq .tagName)"
 fi
 
-case "$requested_tag" in
-v[0-9]*.[0-9]*.[0-9]*) ;;
-*)
+if ! [[ "$requested_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 	echo "unsupported upstream tag: $requested_tag" >&2
 	exit 1
-	;;
-esac
+	fi
 
 current_tag="$(
 	sed -nE '/^libsignal-protocol = /s/.*tag = "([^"]+)".*/\1/p' compat/rust-harness/Cargo.toml
@@ -39,16 +36,21 @@ current_tag="$(
 current_rev=""
 
 if [ -z "$current_tag" ]; then
-	metadata="$(cd compat/rust-harness && cargo metadata --format-version 1 --no-deps)"
-	current_tag="$(jq -r '.packages[] | select(.name == "rust-harness") | .metadata.libsignal.upstream_tag // empty' <<< "$metadata")"
+	if [[ "${UPSTREAM_METADATA_ONLY:-}" == 1 ]]; then
+		current_tag="$(sed -nE '/^upstream_tag = /s/.*"([^"]+)".*/\1/p' compat/rust-harness/Cargo.toml)"
+		current_rev="$(sed -nE '/^libsignal-protocol = /s/.*rev = "([0-9a-f]+)".*/\1/p' compat/rust-harness/Cargo.toml)"
+	else
+		metadata="$(cd compat/rust-harness && cargo metadata --format-version 1 --no-deps)"
+		current_tag="$(jq -r '.packages[] | select(.name == "rust-harness") | .metadata.libsignal.upstream_tag // empty' <<< "$metadata")"
 	current_rev="$(jq -r '.packages[] | select(.name == "rust-harness") | .dependencies[] | select(.name == "libsignal-protocol") | .source | split("?rev=")[1] // empty' <<< "$metadata")"
+	fi
 	if ! [[ "$current_rev" =~ ^[0-9a-f]{40}$ ]]; then
 		echo "could not find current immutable compat harness revision" >&2
 		exit 1
 	fi
 fi
 
-if [ -z "$current_tag" ]; then
+if ! [[ "$current_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 	echo "could not find current compat harness tag" >&2
 	exit 1
 fi
@@ -87,9 +89,13 @@ perl -0pi -e 's/\Q$ENV{CURRENT_TAG}\E/$ENV{UPSTREAM_TAG}/g' \
 	usernames/usernames_test.go \
 	compat/rust-harness/README.md \
 	compat/rust-harness/Cargo.toml \
-	compat/session_interop_test.go \
-	.github/workflows/compat.yml \
-	.github/workflows/compat-drift.yml
+	compat/session_interop_test.go
+
+# Publisher reconstructs metadata from its trusted checkout and official tag,
+# without executing Cargo or generated data.
+if [[ "${UPSTREAM_METADATA_ONLY:-}" == 1 ]]; then
+	exit 0
+fi
 
 (
 	cd compat/rust-harness
