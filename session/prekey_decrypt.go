@@ -37,6 +37,9 @@ func DecryptPreKey(ctx context.Context, ciphertext *protocol.PreKeySignalMessage
 	if ciphertext == nil || ciphertext.Message() == nil || rng == nil {
 		return nil, fmt.Errorf("%w: missing pre-key message or random source", ErrInvalidMessage)
 	}
+	// Keep one immutable message value across application store/RNG callbacks.
+	snapshot := *ciphertext
+	ciphertext = &snapshot
 	if storage.Sessions == nil || storage.Identities == nil || storage.PreKeys == nil || storage.SignedKeys == nil || storage.KyberPreKeys == nil {
 		return nil, fmt.Errorf("%w: missing recipient store", ErrInvalidMessage)
 	}

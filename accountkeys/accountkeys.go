@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strconv"
 	"strings"
 
@@ -99,8 +100,25 @@ func ParseAccountEntropyPool(s string) (AccountEntropyPool, error) {
 	return out, nil
 }
 
+// String explicitly serializes the raw account entropy pool. Treat the
+// result as secret; it is not suitable for logging.
 func (p AccountEntropyPool) String() string {
 	return string(p.bytes[:])
+}
+
+const redactedAccountEntropyPool = "[REDACTED AccountEntropyPool]"
+
+// GoString redacts the account entropy in Go-syntax formatting.
+func (p AccountEntropyPool) GoString() string { return redactedAccountEntropyPool }
+
+// Format redacts the account entropy for implicit fmt and log formatting.
+func (p AccountEntropyPool) Format(state fmt.State, _ rune) {
+	_, _ = state.Write([]byte(redactedAccountEntropyPool))
+}
+
+// LogValue redacts the account entropy in structured slog output.
+func (p AccountEntropyPool) LogValue() slog.Value {
+	return slog.StringValue(redactedAccountEntropyPool)
 }
 
 // Bytes returns the fixed-width byte representation of the account entropy pool.

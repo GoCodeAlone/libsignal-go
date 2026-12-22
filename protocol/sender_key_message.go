@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 
@@ -60,7 +61,7 @@ func NewSenderKeyMessage(
 		DistributionUuid: distributionID[:],
 		ChainId:          googleproto.Uint32(chainID),
 		Iteration:        googleproto.Uint32(iteration),
-		Ciphertext:       ciphertext,
+		Ciphertext:       bytes.Clone(ciphertext),
 	}
 	body, err := googleproto.Marshal(protoMessage)
 	if err != nil {
@@ -81,7 +82,7 @@ func NewSenderKeyMessage(
 		distributionID: distributionID,
 		chainID:        chainID,
 		iteration:      iteration,
-		ciphertext:     append([]byte(nil), ciphertext...),
+		ciphertext:     protoMessage.Ciphertext,
 		serialized:     serialized,
 	}, nil
 }
@@ -149,8 +150,8 @@ func (m *SenderKeyMessage) ChainID() uint32 { return m.chainID }
 // Iteration returns the iteration.
 func (m *SenderKeyMessage) Iteration() uint32 { return m.iteration }
 
-// Ciphertext returns the ciphertext body.
-func (m *SenderKeyMessage) Ciphertext() []byte { return m.ciphertext }
+// Ciphertext returns an independent copy of the ciphertext body.
+func (m *SenderKeyMessage) Ciphertext() []byte { return bytes.Clone(m.ciphertext) }
 
-// Serialized returns the full wire encoding.
-func (m *SenderKeyMessage) Serialized() []byte { return m.serialized }
+// Serialized returns an independent copy of the full wire encoding.
+func (m *SenderKeyMessage) Serialized() []byte { return bytes.Clone(m.serialized) }

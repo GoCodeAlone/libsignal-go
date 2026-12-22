@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"fmt"
 
 	"google.golang.org/protobuf/proto"
@@ -45,6 +46,9 @@ func NewPreKeySignalMessage(
 		return nil, fmt.Errorf("%w: inner SignalMessage is required", ErrInvalidProtobuf)
 	}
 
+	// Snapshot the inner immutable message: the caller may replace the object
+	// it passed, but the stored wire and inner message must remain consistent.
+	inner := *message
 	body := &pb.PreKeySignalMessage{
 		RegistrationId: proto.Uint32(registrationID),
 		PreKeyId:       preKeyID,
@@ -52,7 +56,7 @@ func NewPreKeySignalMessage(
 		KyberPreKeyId:  kyberPreKeyID,
 		BaseKey:        baseKey.Serialize(),
 		IdentityKey:    identityKey.Serialize(),
-		Message:        message.Serialize(),
+		Message:        inner.Serialize(),
 	}
 	if len(kyberCiphertext) > 0 {
 		body.KyberCiphertext = append([]byte(nil), kyberCiphertext...)
@@ -75,7 +79,7 @@ func NewPreKeySignalMessage(
 		kyberCiphertext: append([]byte(nil), kyberCiphertext...),
 		baseKey:         baseKey,
 		identityKey:     identityKey,
-		message:         message,
+		message:         &inner,
 		serialized:      serialized,
 	}, nil
 }
@@ -137,7 +141,7 @@ func DeserializePreKeySignalMessage(value []byte) (*PreKeySignalMessage, error) 
 		preKeyID:        cloneU32Ptr(body.PreKeyId),
 		signedPreKeyID:  body.GetSignedPreKeyId(),
 		kyberPreKeyID:   cloneU32Ptr(kyberID),
-		kyberCiphertext: kyberCT,
+		kyberCiphertext: bytes.Clone(kyberCT),
 		baseKey:         baseKey,
 		identityKey:     identityKey,
 		message:         inner,
@@ -160,8 +164,8 @@ func (m *PreKeySignalMessage) SignedPreKeyID() uint32 { return m.signedPreKeyID 
 // KyberPreKeyID returns the Kyber prekey id, or nil if no Kyber payload.
 func (m *PreKeySignalMessage) KyberPreKeyID() *uint32 { return cloneU32Ptr(m.kyberPreKeyID) }
 
-// KyberCiphertext returns the Kyber ciphertext, or nil if no Kyber payload.
-func (m *PreKeySignalMessage) KyberCiphertext() []byte { return m.kyberCiphertext }
+// KyberCiphertext returns a copy of the Kyber ciphertext, or nil if no Kyber payload.
+func (m *PreKeySignalMessage) KyberCiphertext() []byte { return bytes.Clone(m.kyberCiphertext) }
 
 // BaseKey returns the sender's base public key.
 func (m *PreKeySignalMessage) BaseKey() curve.PublicKey { return m.baseKey }
@@ -169,11 +173,18 @@ func (m *PreKeySignalMessage) BaseKey() curve.PublicKey { return m.baseKey }
 // IdentityKey returns the sender's identity public key.
 func (m *PreKeySignalMessage) IdentityKey() curve.PublicKey { return m.identityKey }
 
-// Message returns the inner SignalMessage.
-func (m *PreKeySignalMessage) Message() *SignalMessage { return m.message }
+// Message returns an independent inner SignalMessage value. Its byte getters
+// return copies, so replacing this value cannot alter the wrapper.
+func (m *PreKeySignalMessage) Message() *SignalMessage {
+	if m.message == nil {
+		return nil
+	}
+	inner := *m.message
+	return &inner
+}
 
-// Serialize returns the full wire form (version byte ‖ body).
-func (m *PreKeySignalMessage) Serialize() []byte { return m.serialized }
+// Serialize returns an independent copy of the full wire form (version byte ‖ body).
+func (m *PreKeySignalMessage) Serialize() []byte { return bytes.Clone(m.serialized) }
 
 // cloneU32Ptr returns an independent copy of a *uint32 (nil-safe), so getters
 // and stored fields do not alias caller-provided pointers.

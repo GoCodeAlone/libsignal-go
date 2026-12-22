@@ -514,3 +514,64 @@ func FuzzDecrypt(f *testing.F) {
 		}
 	})
 }
+
+// Editing a getter result must not invalidate the association between the
+// authenticated wire bytes and the plaintext consumed by the session.
+func TestCipherMessageGetterIsolation(t *testing.T) {
+	for _, parsed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("parsed=%t", parsed), func(t *testing.T) {
+			c := setupConvo(t)
+			want := bytes.Repeat([]byte("synthetic message payload "), 4)
+			msg := c.aliceEncrypt(t, want)
+			if parsed {
+				var err error
+				msg, err = protocol.DeserializeSignalMessage(msg.Serialize())
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			body := msg.Body()
+			body[0] ^= 1
+			got, err := Decrypt(context.Background(), msg, c.aliceAddr, c.bobSess, cryptorand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatal("authenticated message decrypted different plaintext after getter-result mutation")
+			}
+		})
+	}
+}
+
+// Store callbacks are application code and can replace the caller's object.
+// Decrypt operates on the original authenticated message value throughout.
+type replacingLoadStore struct {
+	Store
+	replace func()
+}
+
+func (s replacingLoadStore) LoadSession(ctx context.Context, addr address.ProtocolAddress) (*SessionRecord, error) {
+	s.replace()
+	return s.Store.LoadSession(ctx, addr)
+}
+
+func TestCipherMessageSnapshotAcrossStoreCallback(t *testing.T) {
+	c := setupConvo(t)
+	want := []byte("original message")
+	msg := c.aliceEncrypt(t, want)
+	store := replacingLoadStore{Store: c.bobSess, replace: func() { *msg = protocol.SignalMessage{} }}
+	got, err := Decrypt(t.Context(), msg, c.aliceAddr, store, cryptorand.Reader)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("message changed across store callback: %v", err)
+	}
+}
+
+func TestPreKeyMessageSnapshotAcrossStoreCallback(t *testing.T) {
+	c, stores, _ := preKeyFixture(t, true)
+	msg := outgoingPreKey(t, c, "original prekey message")
+	stores.Sessions = replacingLoadStore{Store: stores.Sessions, replace: func() { *msg = protocol.PreKeySignalMessage{} }}
+	got, err := DecryptPreKey(t.Context(), msg, c.aliceAddr, stores, cryptorand.Reader)
+	if err != nil || string(got) != "original prekey message" {
+		t.Fatalf("prekey message changed across store callback: %v", err)
+	}
+}

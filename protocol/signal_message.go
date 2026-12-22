@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -85,9 +86,9 @@ func NewSignalMessage(
 		senderRatchet:   senderRatchetKey,
 		counter:         counter,
 		previousCounter: previousCounter,
-		ciphertext:      append([]byte(nil), ciphertext...),
-		pqRatchet:       append([]byte(nil), pqRatchet...),
-		addresses:       append([]byte(nil), addresses...),
+		ciphertext:      body.Ciphertext,
+		pqRatchet:       body.PqRatchet,
+		addresses:       body.Addresses,
 		serialized:      serialized,
 	}, nil
 }
@@ -123,9 +124,9 @@ func DeserializeSignalMessage(value []byte) (*SignalMessage, error) {
 		senderRatchet:   ratchet,
 		counter:         body.GetCounter(),
 		previousCounter: body.GetPreviousCounter(), // defaults to 0 if absent
-		ciphertext:      body.GetCiphertext(),
-		pqRatchet:       body.GetPqRatchet(), // nil/empty if absent
-		addresses:       body.GetAddresses(),
+		ciphertext:      bytes.Clone(body.GetCiphertext()),
+		pqRatchet:       bytes.Clone(body.GetPqRatchet()), // nil/empty if absent
+		addresses:       bytes.Clone(body.GetAddresses()),
 		serialized:      append([]byte(nil), value...),
 	}, nil
 }
@@ -173,11 +174,11 @@ func (m *SignalMessage) Counter() uint32 { return m.counter }
 // PreviousCounter returns the previous-chain counter.
 func (m *SignalMessage) PreviousCounter() uint32 { return m.previousCounter }
 
-// Body returns the inner ciphertext.
-func (m *SignalMessage) Body() []byte { return m.ciphertext }
+// Body returns an independent copy of the inner ciphertext.
+func (m *SignalMessage) Body() []byte { return bytes.Clone(m.ciphertext) }
 
-// PQRatchet returns the opaque SPQR state bytes (empty when absent).
-func (m *SignalMessage) PQRatchet() []byte { return m.pqRatchet }
+// PQRatchet returns a copy of the opaque SPQR state bytes (empty when absent).
+func (m *SignalMessage) PQRatchet() []byte { return bytes.Clone(m.pqRatchet) }
 
-// Serialize returns the full wire form (version byte ‖ body ‖ MAC).
-func (m *SignalMessage) Serialize() []byte { return m.serialized }
+// Serialize returns an independent copy of the full wire form (version byte ‖ body ‖ MAC).
+func (m *SignalMessage) Serialize() []byte { return bytes.Clone(m.serialized) }
