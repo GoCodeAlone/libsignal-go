@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	pb "github.com/GoCodeAlone/libsignal-go/proto"
+	googleproto "google.golang.org/protobuf/proto"
 	"io"
 	"time"
 
@@ -63,6 +65,9 @@ func Encrypt(
 	if record == nil || !record.HasCurrentState() {
 		return nil, nil, fmt.Errorf("%w: %s", ErrSessionNotFound, remoteAddress.String())
 	}
+	// Host stores may return their live record. Keep speculative ratchet
+	// changes detached until the send succeeds and is persisted.
+	record = record.clone()
 	state := record.CurrentState()
 
 	localID := state.LocalIdentityPublic()
@@ -175,8 +180,9 @@ func Encrypt(
 // session, using the clone-then-commit discipline: the session state is mutated
 // on a clone and only persisted if decryption succeeds, so a failed decrypt
 // leaves the stored record byte-identical. Mirrors message_decrypt_signal +
-// try_decrypt_from_record (current state only — previous-session fallback is a
-// later refinement; PreKey messages always target the current state).
+// try_decrypt_from_record: ordinary messages try the current session first, then
+// archived sessions newest-first. PreKey messages still target their matching
+// session through DecryptPreKey.
 func Decrypt(
 	ctx context.Context,
 	ciphertext *protocol.SignalMessage,
@@ -195,23 +201,61 @@ func Decrypt(
 	if err != nil {
 		return nil, fmt.Errorf("session: load session: %w", err)
 	}
-	if record == nil || !record.HasCurrentState() {
+	if record == nil || (!record.HasCurrentState() && record.PreviousSessionCount() == 0) {
 		return nil, fmt.Errorf("%w: %s", ErrSessionNotFound, remoteAddress.String())
 	}
 
-	// Clone-then-commit: work on a copy of the current state.
-	working := record.CurrentState().Clone()
-	ptext, err := decryptWithState(working, ciphertext, rng)
-	if err != nil {
-		return nil, err // stored record untouched
+	// Never archive an unsuccessfully advanced state or mutate a record owned
+	// by the application's store. Every attempt operates on independent state.
+	working := record.clone()
+	persist := func(state *SessionState, plaintext []byte) ([]byte, error) {
+		working.SetCurrentState(state)
+		if err := sessionStore.StoreSession(ctx, remoteAddress, working); err != nil {
+			clear(plaintext)
+			return nil, fmt.Errorf("session: store session: %w", err)
+		}
+		return plaintext, nil
 	}
 
-	// Commit the mutated state and persist.
-	record.SetCurrentState(working)
-	if err := sessionStore.StoreSession(ctx, remoteAddress, record); err != nil {
-		return nil, fmt.Errorf("session: store session: %w", err)
+	var currentErr error
+	if working.HasCurrentState() {
+		attempt := working.CurrentState().Clone()
+		plaintext, err := decryptWithState(attempt, ciphertext, rng)
+		if err == nil {
+			return persist(attempt, plaintext)
+		}
+		if errors.Is(err, ErrDuplicateMessage) {
+			return nil, err
+		}
+		currentErr = err
 	}
-	return ptext, nil
+
+	// Like the pinned upstream Whisper path, try older states newest-first and
+	// skip corrupt archive encodings. An already-consumed key is terminal,
+	// including in an archived session, and must not fall through.
+	for index, raw := range working.previousSessions {
+		var decoded pb.SessionStructure
+		if err := googleproto.Unmarshal(raw, &decoded); err != nil {
+			continue
+		}
+		attempt := NewSessionState(&decoded)
+		plaintext, err := decryptWithState(attempt, ciphertext, rng)
+		if errors.Is(err, ErrDuplicateMessage) {
+			return nil, err
+		}
+		if err != nil {
+			continue
+		}
+		if err := working.PromoteOldSession(index); err != nil {
+			clear(plaintext)
+			return nil, err
+		}
+		return persist(attempt, plaintext)
+	}
+	if currentErr != nil && working.PreviousSessionCount() == 0 {
+		return nil, currentErr
+	}
+	return nil, fmt.Errorf("%w: no matching session", ErrInvalidMessage)
 }
 
 // decryptWithState runs the Double Ratchet receive on state (a clone the caller

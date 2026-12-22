@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"fmt"
 
 	googleproto "google.golang.org/protobuf/proto"
@@ -112,6 +113,22 @@ func (r *SessionRecord) PromoteOldSession(oldIndex int) error {
 	// Remove the chosen archived entry, then promote it (archiving current).
 	r.previousSessions = append(r.previousSessions[:oldIndex], r.previousSessions[oldIndex+1:]...)
 	return r.PromoteState(NewSessionState(&s))
+}
+
+// clone returns a fully independent record for speculative operations and
+// promotion. Host stores may return a pointer to their live stored record.
+func (r *SessionRecord) clone() *SessionRecord {
+	out := NewFreshSessionRecord()
+	if r.current != nil {
+		out.current = r.current.Clone()
+	}
+	if r.previousSessions != nil {
+		out.previousSessions = make([][]byte, len(r.previousSessions))
+		for i, raw := range r.previousSessions {
+			out.previousSessions[i] = bytes.Clone(raw)
+		}
+	}
+	return out
 }
 
 // Serialize encodes the record to its RecordStructure protobuf bytes
