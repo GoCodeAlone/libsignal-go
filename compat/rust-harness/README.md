@@ -104,6 +104,7 @@ Domains:
 - `spqr-v16` — real SPQR v1.6.0 receive results for version negotiation,
   directional chain-seed lengths, and epoch-zero/index-zero keys. Committed at
   `compat/vectors/spqr-v16.json`; see the schema below.
+- `spqr-v17-receive` — focused receive-control oracle at pinned SPQR v1.7.1.
 - `account-keys` — upstream account entropy/backup derivations, SVR-key
   derivations, PIN master-key HMAC-SHA256-SIV, media key splits, and deterministic
   MFA metadata encryption/decryption. See the schema below.
@@ -113,13 +114,14 @@ fixtures. Task31 extended `compat/vectors/account-keys.json`; Task32 adds the
 separate `spqr-v16.json` oracle. Existing protocol, session, Sender Key, and PQ
 fixtures retain their bytes and historical provenance.
 
-### SPQR v1.6 Schema And Replay
+### Historical SPQR v1.6 Schema And Replay
 
 `spqr-v16.json` records the immutable SPQR/libsignal commits in `_note`. Each
 `cases` entry contains `label`, input `state` and `message` (lowercase hex), and
 either `result: {state, key}` or the upstream error variant in `error`.
-`key: null` is `None`; `key: ""` is `Some(empty)` and must not be collapsed to
-null. Successful states and keys come directly from upstream `spqr::recv`.
+`key: null` is `None`; historically `key: ""` was `Some(empty)` in v1.6.0.
+The fixture is retained byte-for-byte as historical upstream evidence.
+Successful states and keys come directly from upstream `spqr::recv`.
 
 Cases cover matching v1; higher versions 2/255 during open negotiation and after
 completion; replay; below-minimum precedence; malformed preambles even for
@@ -147,7 +149,26 @@ rustup run 1.98.1 cargo test --release --locked -j 2 task32_oracle_tests
 ```
 
 If using `CARGO_TARGET_DIR`, substitute that directory for `target` in the
-binary path. The Go consumer is `go test ./compat -run TestSPQRV16Oracle -count=1`
+binary path. The Rust test continues to replay the historical v1.6 fixture.
+
+### Focused SPQR v1.7.1 Receive Controls
+
+The separate `spqr-v17-receive.json` oracle replays the same 36 historical
+inputs against SPQR v1.7.1, pinned to commit
+`9b848ebbdc8d27571859806d2d55a56206d95dd3`, and adds five cases for the
+upward-version floor and the epoch-zero empty-key retention horizon. A key
+of `null` means no message key. The historical library oracle remains pinned
+at libsignal v0.104.0, and v1.6.0 remains the chunk/ML-KEM reference.
+The newer oracle qualifies only these receive controls, not full SPQR v1.7.1
+or libsignal v0.110.0 compatibility.
+
+```sh
+rustup run 1.98.1 cargo build --release --locked -j 2
+target/release/rust-harness gen-vectors spqr-v17-receive > ../vectors/spqr-v17-receive.json
+rustup run 1.98.1 cargo test --release --locked -j 2 task32_oracle_tests
+```
+
+The Go consumer is `go test ./compat -run TestSPQRV17ReceiveOracle -count=1`
 from the module root.
 
 ### Recipient Prekey Identity Oracle

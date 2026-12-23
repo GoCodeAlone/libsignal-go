@@ -266,6 +266,16 @@ fn gen_vectors(domain: &str) -> Result<(), String> {
             );
             obj.insert("cases".into(), Value::Array(gen_spqr_v16()));
         }
+        "spqr-v17-receive" => {
+            obj.insert(
+                "_note".into(),
+                json!({
+                    "spqr_reference": "1.7.1 (git tag v1.7.1, rev 9b848ebbdc8d27571859806d2d55a56206d95dd3)",
+                    "oracle": "SPQR receive controls on historical v1.6 inputs plus focused version/epoch-retention regressions; not full 1.7.1 parity",
+                }),
+            );
+            obj.insert("cases".into(), Value::Array(gen_spqr_v17_receive()));
+        }
         "username-links" => {
             obj.insert("cases".into(), Value::Array(gen_username_links()));
         }
@@ -275,7 +285,7 @@ fn gen_vectors(domain: &str) -> Result<(), String> {
         other => {
             return Err(format!(
                 "unknown domain {other:?}; \
-                 expected curve|kem-decaps|hkdf|messages|fingerprint|sessions|groups|sealedsender|mlkem-incremental|spqr-chunks|spqr-v16|username-links|account-keys"
+                 expected curve|kem-decaps|hkdf|messages|fingerprint|sessions|groups|sealedsender|mlkem-incremental|spqr-chunks|spqr-v16|spqr-v17-receive|username-links|account-keys"
             ));
         }
     };
@@ -532,6 +542,13 @@ mod task32_oracle_tests {
         let cases = fixture["cases"].as_array().unwrap();
         assert_eq!(generated.len(), cases.len(), "missing SPQR oracle cases");
         assert_eq!(&generated, cases);
+    }
+
+    #[test]
+    fn spqr_v17_receive_fixture_replays() {
+        let fixture: Value = serde_json::from_str(include_str!("../../vectors/spqr-v17-receive.json"))
+            .expect("SPQR v1.7.1 receive fixture JSON");
+        assert_eq!(&gen_spqr_v17_receive(), fixture["cases"].as_array().unwrap());
     }
 
     #[test]
@@ -1634,6 +1651,64 @@ fn gen_spqr_v16() -> Vec<Value> {
         );
     }
     out
+}
+
+// Reuse exactly the historical input states, but obtain new expected results
+// directly from the pinned 1.7.1 crate. Extra inputs exercise the receive horizon
+// and successful higher-version negotiation followed by a downgrade.
+fn gen_spqr_v17_receive() -> Vec<Value> {
+    let historical: Value = serde_json::from_str(include_str!("../../vectors/spqr-v16.json"))
+        .expect("historical SPQR fixture");
+    let mut cases = Vec::new();
+    let mut record = |label: &str, state: &[u8], message: &[u8]| {
+        let mut case = json!({"label": label, "state": hex(state), "message": hex(message)});
+        match spqr_v17::recv(&state.to_vec(), &message.to_vec()) {
+            Ok(received) => {
+                case["result"] = json!({
+                    "state": hex(&received.state),
+                    "key": received.key.as_deref().map(hex),
+                });
+            }
+            Err(err) => case["error"] = json!(format!("{err:?}")),
+        }
+        cases.push(case);
+    };
+    for case in historical["cases"].as_array().unwrap() {
+        record(
+            case["label"].as_str().unwrap(),
+            &hex::decode(case["state"].as_str().unwrap()).unwrap(),
+            &hex::decode(case["message"].as_str().unwrap()).unwrap(),
+        );
+    }
+    let initial = spqr_v17::initial_state(spqr_v17::Params {
+        direction: spqr_v17::Direction::A2B,
+        version: spqr_v17::Version::V1,
+        min_version: spqr_v17::Version::V0,
+        auth_key: &[41; 32],
+        chain_params: spqr_v17::ChainParams::default(),
+    })
+    .expect("v1.7.1 initial state");
+    let higher = spqr_v17::recv(&initial, &vec![2, 1, 1]).expect("higher receive");
+    record("downgrade_after_higher", &higher.state, &[]);
+    record("continued_higher", &higher.state, &[3, 1, 2]);
+    // Synthetic chain wire inputs (not an implementation of the ratchet). Two
+    // retained epochs, known receive counters, and max_ooo_keys=3.
+    let chain_state = |current_epoch, send_epoch, counters: &[u8]| {
+        let mut chain = vec![0x10, current_epoch, 0x28, send_epoch];
+        for &counter in counters {
+            // Epoch with empty send state and receive state holding its counter.
+            chain.extend([0x1a, 6, 0x0a, 0, 0x12, 2, 0x08, counter]);
+        }
+        chain.extend([0x32, 2, 0x10, 3]);
+        let mut state = initial.clone();
+        state.extend([0x12, chain.len().try_into().unwrap()]);
+        state.extend(chain);
+        state
+    };
+    record("empty_key_below_window", &chain_state(1, 1, &[1, 1]), &[2, 1, 0]);
+    record("empty_key_at_window", &chain_state(1, 1, &[1, 2]), &[2, 1, 0]);
+    record("empty_key_epoch_dropped", &chain_state(2, 2, &[0, 0]), &[2, 1, 0]);
+    cases
 }
 
 // Replace the known initial A2B/V1 negotiation block's min_version scalar,

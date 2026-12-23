@@ -64,7 +64,7 @@ type SendResult struct {
 // message key.
 type RecvResult struct {
 	State SerializedState
-	Key   []byte // nil for None; may be present but empty during higher-version negotiation
+	Key   []byte // nil when no message key was produced
 }
 
 // VersionStatus reports a state's negotiation status. Mirrors lib.rs
@@ -217,7 +217,8 @@ func Send(state SerializedState, rng io.Reader) (*SendResult, error) {
 // negotiation (a lower-version message may downgrade us, or be rejected), then
 // drives the v1 recv step, folds any epoch secret into the Chain, and derives the
 // message key. Higher versions retain negotiation and draw epoch-zero chain
-// keys without interpreting their payload. Mirrors lib.rs recv.
+// keys without interpreting their payload, and prohibit further downward
+// negotiation. Mirrors SPQR 1.7.1 lib.rs recv.
 func Recv(state SerializedState, msg SerializedMessage) (*RecvResult, error) {
 	preamble, err := deserializePreamble(msg)
 	if err != nil {
@@ -245,11 +246,14 @@ func Recv(state SerializedState, msg SerializedMessage) (*RecvResult, error) {
 			return nil, err
 		}
 		st.Chain = ch.toProto()
+		// Successful upward negotiation rules out a later downgrade, but
+		// preserves the ability to receive further higher-version messages.
+		st.VersionNegotiation.MinVersion = stateVersion(st)
 		encoded, err := EncodeState(st)
 		if err != nil {
 			return nil, err
 		}
-		return &RecvResult{State: encoded, Key: key}, nil
+		return &RecvResult{State: encoded, Key: nonEmptyKey(key)}, nil
 	}
 
 	sckaMsg, index, _, derr := deserializeMessage(msg)

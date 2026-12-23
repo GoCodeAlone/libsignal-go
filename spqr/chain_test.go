@@ -34,11 +34,59 @@ func TestV16ChainNextLength(t *testing.T) {
 	}
 }
 
-func TestV16ChainZeroReceive(t *testing.T) {
-	c := &chain{}
-	got, err := c.recvKey(0, 0)
-	if err != nil || got == nil || len(got) != 0 {
-		t.Fatalf("(0,0) must return an empty key before epoch lookup: key=%#v err=%v", got, err)
+// Epoch-zero/index-zero is an empty key only while its epoch remains retained
+// and the cumulative receive horizon has not already trimmed it (SPQR 1.7.1).
+func TestV17ChainZeroReceive(t *testing.T) {
+	c := newChain([]byte("seed"), proto.Direction_A_2_B, &proto.ChainParams{MaxOooKeys: 3})
+	empty := func() {
+		t.Helper()
+		got, err := c.recvKey(0, 0)
+		if err != nil || got == nil || len(got) != 0 {
+			t.Fatalf("retained empty key: %x %v", got, err)
+		}
+	}
+	empty()
+	empty()
+	if _, err := c.recvKey(0, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.addEpoch(epochSecret{epoch: 1, secret: []byte{1}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.sendKey(1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.recvKey(1, 1); err != nil {
+		t.Fatal(err)
+	}
+	empty()
+	if _, err := c.recvKey(1, 2); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := c.recvKey(0, 0); key != nil || !errors.Is(err, ErrKeyTrimmed) {
+		t.Fatalf("window exhaustion: %x %v", key, err)
+	}
+	if err := c.addEpoch(epochSecret{epoch: 2, secret: []byte{2}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.sendKey(2); err != nil {
+		t.Fatal(err)
+	}
+	for _, idx := range []uint32{0, 1} {
+		if key, err := c.recvKey(0, idx); key != nil || !errors.Is(err, ErrEpochOutOfRange) {
+			t.Fatalf("dropped epoch index %d: %x %v", idx, key, err)
+		}
+	}
+	if key, err := (&chain{}).recvKey(0, 0); key != nil || !errors.Is(err, ErrEpochOutOfRange) {
+		t.Fatalf("missing epoch: %x %v", key, err)
+	}
+	// The epoch distance is uint64. A stored large epoch cannot wrap a Go
+	// signed int and make a discarded epoch appear retained.
+	c.currentEpoch = 1 << 63
+	for _, idx := range []uint32{0, 1} {
+		if key, err := c.recvKey(0, idx); key != nil || !errors.Is(err, ErrEpochOutOfRange) {
+			t.Fatalf("large epoch index %d: %x %v", idx, key, err)
+		}
 	}
 }
 
