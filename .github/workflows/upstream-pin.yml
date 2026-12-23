@@ -135,7 +135,6 @@ jobs:
           permission-pull-requests: write
 
       - name: create compatibility PR
-        id: cpr
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8
         with:
           token: ${{ steps.app.outputs.token }}
@@ -174,11 +173,6 @@ jobs:
             checks via proofreport.Report(). The separate publisher independently resolves the upstream
             release and imports only bounded compatibility data.
 
-            All normal required checks must pass before merge.
-
-      - name: request auto-merge
-        if: steps.cpr.outputs.pull-request-number != ''
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          PR_NUMBER: ${{ steps.cpr.outputs.pull-request-number }}
-        run: gh pr merge "$PR_NUMBER" --auto --squash --delete-branch
+            The updater proposes this change; it does not request auto-merge.
+            Independently review the exact proposed source, dependency and compatibility
+            changes, and require all normal checks to pass before merging.

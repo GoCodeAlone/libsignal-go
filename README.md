@@ -86,18 +86,20 @@ scope, with only an inactive ML-KEM-1024 metadata fix touching protocol code.
 
 The scheduled [`upstream-pin`](.github/workflows/upstream-pin.yml) workflow
 checks `signalapp/libsignal` releases weekly and opens a PR when the pinned Rust
-compat harness is behind. The PR updates `compat/rust-harness`, regenerates all
-committed vectors, and runs the live Rust-harness interop tests before enabling
-GitHub auto-merge. Generation has read-only repository access and no workload
-identity. The independent publisher uses a private organization GitHub App
+compat harness is behind. The PR updates `compat/rust-harness`, regenerates the
+current libsignal oracle vectors, and runs the live Rust-harness interop tests.
+It preserves independently pinned historical and focused SPQR fixtures.
+Generation has read-only repository access and no workload identity. The independent publisher uses a private organization GitHub App
 installed only on this repository, with contents and pull-request write access
 and metadata read. Set the nonsecret repository Actions variable
 `LIBSIGNAL_UPSTREAM_APP_CLIENT_ID` to its client ID; workload federation trusts
 only this workflow on `main` for schedule and manual dispatch. No stored private
 key or broad organization token is needed. The publisher resolves the official
 release itself and imports only bounded lock/vector data, without running it.
-A green PR may merge automatically after normal required checks; a red PR is
-the manual porting queue for upstream compatibility changes.
+The updater proposes changes but does not request auto-merge. Merging requires
+independent review of the exact proposed dependency and compatibility changes
+and all normal required checks. A red PR is the porting queue for upstream
+compatibility changes.
 The same updater runs `proofreport.Report()` coverage checks so an upstream tag
 bump cannot silently leave proof/backup report rows pinned to stale fixtures.
 

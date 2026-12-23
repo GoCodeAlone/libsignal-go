@@ -311,11 +311,11 @@ func (c *chain) epochIdx(epoch uint64) (int, error) {
 	if epoch > c.currentEpoch {
 		return 0, fmt.Errorf("%w: %d", ErrEpochOutOfRange, epoch)
 	}
-	back := int(c.currentEpoch - epoch)
-	if back >= len(c.links) {
+	back := c.currentEpoch - epoch
+	if back >= uint64(len(c.links)) {
 		return 0, fmt.Errorf("%w: %d", ErrEpochOutOfRange, epoch)
 	}
-	return len(c.links) - 1 - back, nil
+	return len(c.links) - 1 - int(back), nil
 }
 
 // sendKey returns the next (index, key) on the send chain for epoch, advancing
@@ -344,12 +344,21 @@ func (c *chain) sendKey(epoch uint64) (uint32, []byte, error) {
 
 // recvKey returns the recv-chain key at (epoch, index). Mirrors Chain::recv_key.
 func (c *chain) recvKey(epoch uint64, index uint32) ([]byte, error) {
-	if epoch == 0 && index == 0 {
-		return []byte{}, nil
-	}
 	epochIndex, err := c.epochIdx(epoch)
 	if err != nil {
 		return nil, err
+	}
+	if epoch == 0 && index == 0 {
+		// SPQR 1.7.1: the empty key expires when epoch zero is discarded
+		// or cumulative receives across retained epochs hit the window.
+		var total uint64
+		for _, link := range c.links {
+			total += uint64(link.recv.ctr)
+			if total >= uint64(resolveMaxOOO(c.params)) {
+				return nil, fmt.Errorf("%w: index 0", ErrKeyTrimmed)
+			}
+		}
+		return []byte{}, nil
 	}
 	return c.links[epochIndex].recv.key(index, c.params)
 }

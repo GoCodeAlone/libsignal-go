@@ -14,8 +14,8 @@ import (
 	"github.com/GoCodeAlone/libsignal-go/spqr"
 )
 
-func TestSPQRV16Oracle(t *testing.T) {
-	data, err := os.ReadFile("vectors/spqr-v16.json")
+func TestSPQRV17ReceiveOracle(t *testing.T) {
+	data, err := os.ReadFile("vectors/spqr-v17-receive.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestSPQRV16Oracle(t *testing.T) {
 	if err := json.Unmarshal(data, &batch); err != nil {
 		t.Fatal(err)
 	}
-	if batch.Domain != "spqr-v16" || len(batch.Cases) != 36 {
+	if batch.Domain != "spqr-v17-receive" || len(batch.Cases) != 41 {
 		t.Fatalf("unexpected fixture domain=%q cases=%d", batch.Domain, len(batch.Cases))
 	}
 	decode := func(t *testing.T, value string) []byte {
@@ -52,6 +52,8 @@ func TestSPQRV16Oracle(t *testing.T) {
 		"MsgDecode":              spqr.ErrMsgDecode,
 		"StateDecode":            spqr.ErrChainDecode,
 		"KeyAlreadyRequested(1)": spqr.ErrKeyAlreadyRequested,
+		"KeyTrimmed(0)":          spqr.ErrKeyTrimmed,
+		"EpochOutOfRange(0)":     spqr.ErrEpochOutOfRange,
 	}
 	for _, tc := range batch.Cases {
 		t.Run(tc.Label, func(t *testing.T) {

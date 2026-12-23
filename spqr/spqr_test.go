@@ -299,18 +299,58 @@ func TestV16VersionErrors(t *testing.T) {
 	}
 }
 
-func TestV16HigherVersionZeroIndex(t *testing.T) {
+func TestV17HigherVersionZeroIndex(t *testing.T) {
 	initial, _ := InitialState(v1Params(proto.Direction_A_2_B, proto.Version_V_1, proto.Version_V_0))
 	got, err := Recv(initial, []byte{2, 1, 0, msgTypeNone})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Key == nil || len(got.Key) != 0 {
-		t.Fatalf("expected present empty key, got %#v", got.Key)
+	if got.Key != nil {
+		t.Fatalf("expected absent key, got %#v", got.Key)
 	}
 	st, _ := DecodeState(got.State)
 	if st.GetChain() == nil || st.GetVersionNegotiation() == nil {
 		t.Fatal("expected chain and open negotiation")
+	}
+	if st.GetVersionNegotiation().GetMinVersion() != proto.Version_V_1 {
+		t.Fatal("higher receive must raise minimum")
+	}
+	if result, err := Recv(got.State, nil); result != nil || !errors.Is(err, ErrMinimumVersion) {
+		t.Fatalf("downgrade after higher receive: %v %v", result, err)
+	}
+	if result, err := Recv(initial, nil); err != nil || result == nil {
+		t.Fatalf("valid initial downgrade: %v %v", result, err)
+	}
+}
+
+func TestV17HigherVersionRaisesMinimum(t *testing.T) {
+	initial, err := InitialState(v1Params(proto.Direction_A_2_B, proto.Version_V_1, proto.Version_V_0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := bytes.Clone(initial)
+	got, err := Recv(initial, []byte{2, 1, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Key) != chainKeyLen {
+		t.Fatal("missing derived key")
+	}
+	st, err := DecodeState(got.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.GetVersionNegotiation().GetMinVersion() != proto.Version_V_1 {
+		t.Fatal("higher receive must persist the version floor")
+	}
+	if result, err := Recv(got.State, nil); result != nil || !errors.Is(err, ErrMinimumVersion) {
+		t.Fatalf("downgrade after higher receive: %v %v", result, err)
+	}
+	if result, err := Recv(got.State, []byte{3, 1, 2}); err != nil || result == nil || len(result.Key) != chainKeyLen {
+		t.Fatalf("subsequent higher receive: %v %v", result, err)
+	}
+	if !bytes.Equal(initial, before) {
+		t.Fatal("input state mutated")
 	}
 }
 
