@@ -4,7 +4,7 @@ go 1.26.0
 
 toolchain go1.26.4
 
-require golang.org/x/crypto v0.61.0
+require golang.org/x/crypto v0.62.0
 
 require (
 	filippo.io/edwards25519 v1.2.0
