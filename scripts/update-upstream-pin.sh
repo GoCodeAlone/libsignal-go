@@ -28,7 +28,7 @@ fi
 if ! [[ "$requested_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 	echo "unsupported upstream tag: $requested_tag" >&2
 	exit 1
-	fi
+fi
 
 current_tag="$(
 	sed -nE '/^libsignal-protocol = /s/.*tag = "([^"]+)".*/\1/p' compat/rust-harness/Cargo.toml
@@ -42,17 +42,51 @@ if [ -z "$current_tag" ]; then
 	else
 		metadata="$(cd compat/rust-harness && cargo metadata --format-version 1 --no-deps)"
 		current_tag="$(jq -r '.packages[] | select(.name == "rust-harness") | .metadata.libsignal.upstream_tag // empty' <<< "$metadata")"
-	current_rev="$(jq -r '.packages[] | select(.name == "rust-harness") | .dependencies[] | select(.name == "libsignal-protocol") | .source | split("?rev=")[1] // empty' <<< "$metadata")"
+		current_rev="$(jq -r '.packages[] | select(.name == "rust-harness") | .dependencies[] | select(.name == "libsignal-protocol") | .source | split("?rev=")[1] // empty' <<< "$metadata")"
 	fi
 	if ! [[ "$current_rev" =~ ^[0-9a-f]{40}$ ]]; then
 		echo "could not find current immutable compat harness revision" >&2
 		exit 1
 	fi
+	current_object="$(sed -nE 's/^upstream_tag_object = "([^"]+)"$/\1/p' compat/rust-harness/Cargo.toml)"
+	if ! [[ "$current_object" =~ ^([0-9a-f]{40}|lightweight)$ ]]; then
+		echo "missing or invalid compat harness tag object" >&2
+		exit 1
+	fi
+	for name in libsignal-protocol libsignal-account-keys usernames; do
+		if [ "$(sed -nE "/^$name = /s/.*rev = \"([0-9a-f]+)\".*/\1/p" compat/rust-harness/Cargo.toml)" != "$current_rev" ]; then
+			echo "missing or inconsistent revision for $name" >&2
+			exit 1
+		fi
+	done
 fi
 
 if ! [[ "$current_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 	echo "could not find current compat harness tag" >&2
 	exit 1
+fi
+
+if [ -n "$current_rev" ]; then
+	tag_object="$(gh api "repos/$upstream_repo/git/ref/tags/$requested_tag" --jq '.object')"
+	requested_object=lightweight
+	if [ "$(jq -r .type <<< "$tag_object")" = "tag" ]; then
+		requested_object="$(jq -r .sha <<< "$tag_object")"
+		if ! [[ "$requested_object" =~ ^[0-9a-f]{40}$ ]]; then
+			echo "invalid upstream tag object" >&2
+			exit 1
+		fi
+		tag_object="$(gh api "repos/$upstream_repo/git/tags/$requested_object" --jq '.object')"
+	fi
+	requested_rev="$(jq -r .sha <<< "$tag_object")"
+	if [ "$(jq -r .type <<< "$tag_object")" != "commit" ] || ! [[ "$requested_rev" =~ ^[0-9a-f]{40}$ ]]; then
+		echo "upstream release tag did not resolve to an immutable commit" >&2
+		exit 1
+	fi
+	if [[ "$current_tag" = "$requested_tag" && ( "$current_rev" != "$requested_rev" || "$current_object" != "$requested_object" ) ]]; then
+		echo "unchanged release tag has a different object or commit" >&2
+		exit 1
+	fi
+	export CURRENT_REV="$current_rev" UPSTREAM_REV="$requested_rev" UPSTREAM_TAG_OBJECT="$requested_object"
 fi
 
 if [ "$current_tag" = "$requested_tag" ]; then
@@ -61,35 +95,23 @@ if [ "$current_tag" = "$requested_tag" ]; then
 fi
 
 echo "updating compat harness from $current_tag to $requested_tag"
-
-export CURRENT_TAG="$current_tag"
-export UPSTREAM_TAG="$requested_tag"
-
+export CURRENT_TAG="$current_tag" UPSTREAM_TAG="$requested_tag"
+# Never relabel the provenance of historical fixtures, tests or documentation.
 if [ -n "$current_rev" ]; then
-	tag_object="$(gh api "repos/$upstream_repo/git/ref/tags/$requested_tag" --jq '.object')"
-	if [ "$(jq -r .type <<< "$tag_object")" = "tag" ]; then
-		tag_object="$(gh api "repos/$upstream_repo/git/tags/$(jq -r .sha <<< "$tag_object")" --jq '.object')"
-	fi
-	requested_rev="$(jq -r .sha <<< "$tag_object")"
-	if [ "$(jq -r .type <<< "$tag_object")" != "commit" ] || ! [[ "$requested_rev" =~ ^[0-9a-f]{40}$ ]]; then
-		echo "upstream release tag did not resolve to an immutable commit" >&2
-		exit 1
-	fi
-	export CURRENT_REV="$current_rev" UPSTREAM_REV="$requested_rev"
-	perl -0pi -e 's/\Q$ENV{CURRENT_REV}\E/$ENV{UPSTREAM_REV}/g' compat/rust-harness/Cargo.toml
+	perl -pi -e '
+		if (/^upstream_tag = /) { s/"\Q$ENV{CURRENT_TAG}\E"/"$ENV{UPSTREAM_TAG}"/ }
+		if (/^upstream_tag_object = /) { s/"[^"]+"/"$ENV{UPSTREAM_TAG_OBJECT}"/ }
+		if (/^(libsignal-protocol|libsignal-account-keys|usernames) = /) {
+			s/rev = "\Q$ENV{CURRENT_REV}\E"/rev = "$ENV{UPSTREAM_REV}"/;
+		}
+	' compat/rust-harness/Cargo.toml
+else
+	perl -pi -e '
+		if (/^(libsignal-protocol|libsignal-account-keys|usernames) = /) {
+			s/tag = "\Q$ENV{CURRENT_TAG}\E"/tag = "$ENV{UPSTREAM_TAG}"/;
+		}
+	' compat/rust-harness/Cargo.toml
 fi
-
-perl -0pi -e 's/\Q$ENV{CURRENT_TAG}\E/$ENV{UPSTREAM_TAG}/g' \
-	README.md \
-	compat/README.md \
-	compat/coverage_manifest.json \
-	compat/coverage_manifest_test.go \
-	proofreport/report_test.go \
-	accountkeys/accountkeys_test.go \
-	usernames/usernames_test.go \
-	compat/rust-harness/README.md \
-	compat/rust-harness/Cargo.toml \
-	compat/session_interop_test.go
 
 # Publisher reconstructs metadata from its trusted checkout and official tag,
 # without executing Cargo or generated data.

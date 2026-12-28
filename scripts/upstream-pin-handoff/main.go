@@ -50,15 +50,22 @@ type file struct {
 }
 
 type handoff struct {
-	Base     string
-	Tag      string
-	Revision string
-	Files    []file
+	Base      string
+	Tag       string
+	TagObject string
+	Revision  string
+	Files     []file
 }
 
-func validate(h handoff, base, tag, rev string) error {
+// An annotated object is distinct from its peeled commit; a lightweight
+// release has no annotated object and uses only the exact explicit sentinel.
+func validTagObject(object, rev string) bool {
+	return object == "lightweight" || (shaPattern.MatchString(object) && object != rev)
+}
+
+func validate(h handoff, base, tag, object, rev string) error {
 	if !shaPattern.MatchString(base) || !shaPattern.MatchString(rev) || !tagPattern.MatchString(tag) ||
-		h.Base != base || h.Tag != tag || h.Revision != rev {
+		!validTagObject(object, rev) || h.Base != base || h.Tag != tag || h.TagObject != object || h.Revision != rev {
 		return errors.New("handoff identity mismatch")
 	}
 	if len(h.Files) != len(files) {
@@ -241,8 +248,8 @@ func regular(root *os.Root, name string) error {
 	return nil
 }
 
-func collect(root *os.Root, base, tag, rev string) (handoff, error) {
-	h := handoff{Base: base, Tag: tag, Revision: rev}
+func collect(root *os.Root, base, tag, object, rev string) (handoff, error) {
+	h := handoff{Base: base, Tag: tag, TagObject: object, Revision: rev}
 	for _, name := range files {
 		if err := regular(root, name); err != nil {
 			return handoff{}, err
@@ -258,10 +265,10 @@ func collect(root *os.Root, base, tag, rev string) (handoff, error) {
 		}
 		h.Files = append(h.Files, file{Path: name, Data: data})
 	}
-	return h, validate(h, base, tag, rev)
+	return h, validate(h, base, tag, object, rev)
 }
 
-func apply(root *os.Root, input io.Reader, base, tag, rev string) error {
+func apply(root *os.Root, input io.Reader, base, tag, object, rev string) error {
 	raw, err := io.ReadAll(io.LimitReader(input, 2*maxPayload+1))
 	if err != nil {
 		return err
@@ -272,13 +279,48 @@ func apply(root *os.Root, input io.Reader, base, tag, rev string) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var h handoff
-	if err := dec.Decode(&h); err != nil {
-		return errors.New("invalid handoff envelope")
+	invalid := errors.New("invalid handoff envelope")
+	start, err := dec.Token()
+	if err != nil || start != json.Delim('{') {
+		return invalid
+	}
+	// Require each exact top-level key once. encoding/json normally accepts
+	// duplicate and case-folded struct keys, making release identity ambiguous.
+	seen := make(map[string]bool, 5)
+	for dec.More() {
+		rawKey, err := dec.Token()
+		key, ok := rawKey.(string)
+		if err != nil || !ok || seen[key] {
+			return invalid
+		}
+		seen[key] = true
+		var dst any
+		switch key {
+		case "Base":
+			dst = &h.Base
+		case "Tag":
+			dst = &h.Tag
+		case "TagObject":
+			dst = &h.TagObject
+		case "Revision":
+			dst = &h.Revision
+		case "Files":
+			dst = &h.Files
+		default:
+			return invalid
+		}
+		if err := dec.Decode(dst); err != nil {
+			return invalid
+		}
+	}
+	end, err := dec.Token()
+	if err != nil || end != json.Delim('}') || len(seen) != 5 {
+		return invalid
 	}
 	if dec.Decode(new(any)) != io.EOF {
 		return errors.New("trailing handoff data")
 	}
-	if err := validate(h, base, tag, rev); err != nil {
+	if err := validate(h, base, tag, object, rev); err != nil {
 		return err
 	}
 	// Validate every destination before changing anything. The publisher's checkout
@@ -304,8 +346,8 @@ func apply(root *os.Root, input io.Reader, base, tag, rev string) error {
 }
 
 func run(args []string, input io.Reader, output io.Writer) error {
-	if len(args) != 4 {
-		return errors.New("expected collect|apply BASE TAG REVISION")
+	if len(args) != 5 {
+		return errors.New("expected collect|apply BASE TAG TAG_OBJECT REVISION")
 	}
 	root, err := os.OpenRoot(".")
 	if err != nil {
@@ -314,13 +356,13 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	defer func() { _ = root.Close() }()
 	switch args[0] {
 	case "collect":
-		h, err := collect(root, args[1], args[2], args[3])
+		h, err := collect(root, args[1], args[2], args[3], args[4])
 		if err != nil {
 			return err
 		}
 		return json.NewEncoder(output).Encode(h)
 	case "apply":
-		return apply(root, input, args[1], args[2], args[3])
+		return apply(root, input, args[1], args[2], args[3], args[4])
 	default:
 		return errors.New("unknown handoff operation")
 	}

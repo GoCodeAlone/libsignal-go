@@ -10,12 +10,13 @@ Compatibility harness that wraps upstream
 behavioral reference oracle for the pure-Go port. It is a **dev/CI-only** crate:
 nothing in the Go module depends on it, and it is not published.
 
-The upstream dependencies are pinned to the peeled **`v0.104.0`** release commit
-`257105c55a7389ca6b1e85185e2769465e6729f1` (annotated tag object
-`03b9987415e6dcb3d83dfde6a16b52d2b59a7b44`, unsigned). This includes
-`libsignal-protocol`, `usernames`, and `libsignal-account-keys`, plus their
-upstream path dependencies. SPQR is pinned to `v1.6.0`, commit
-`06959b4708f9b7b1e94d0f8cc835f3958c077e94`; libcrux-ml-kem is exactly `0.0.10`.
+[Cargo.toml](Cargo.toml) records the current release tag, its annotated object
+(or `lightweight`) and the peeled commit shared by `libsignal-protocol`,
+`usernames` and `libsignal-account-keys`. The historical **`v0.104.0`**
+unsigned annotated object `03b9987415e6dcb3d83dfde6a16b52d2b59a7b44` points to
+`257105c55a7389ca6b1e85185e2769465e6729f1`. The harness separately retains
+SPQR `1.6.0` (commit `06959b4708f9b7b1e94d0f8cc835f3958c077e94`) and
+libcrux-ml-kem `0.0.10` for historical fixtures.
 `Cargo.lock` records the complete dependency graph. It lives in its own isolated
 Cargo workspace (`[workspace] members =
 ["."]`) so it is never pulled into a parent workspace, mirroring
@@ -40,8 +41,8 @@ If `protoc` is installed somewhere off `PATH`, point the build at it with the
 
 ## Toolchain
 
-`rust-toolchain.toml` pins Rust `1.98.1`, matching upstream `v0.104.0`'s root
-`rust-toolchain`. With working rustup proxies it is selected automatically.
+`rust-toolchain.toml` pins Rust `1.98.1`. With working rustup proxies it is
+selected automatically.
 When Homebrew binaries take precedence, selecting Cargo alone can still run
 Homebrew's `rustc`; explicitly select the compiler and documentation tool too:
 
@@ -157,8 +158,8 @@ The separate `spqr-v17-receive.json` oracle replays the same 36 historical
 inputs against SPQR v1.7.1, pinned to commit
 `9b848ebbdc8d27571859806d2d55a56206d95dd3`, and adds five cases for the
 upward-version floor and the epoch-zero empty-key retention horizon. A key
-of `null` means no message key. The historical library oracle remains pinned
-at libsignal v0.104.0, and v1.6.0 remains the chunk/ML-KEM reference.
+of `null` means no message key. The historical library reference was
+libsignal v0.104.0, and v1.6.0 remains the chunk/ML-KEM reference.
 The newer oracle qualifies only these receive controls, not full SPQR v1.7.1
 or libsignal v0.110.0 compatibility.
 

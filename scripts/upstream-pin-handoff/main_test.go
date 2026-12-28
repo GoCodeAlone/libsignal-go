@@ -15,6 +15,7 @@ import (
 const testBase = "1111111111111111111111111111111111111111"
 const testRev = "2222222222222222222222222222222222222222"
 const testTag = "v0.105.0"
+const testTagObject = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 const spqrSource = "git+https://github.com/signalapp/SparsePostQuantumRatchet.git?tag=v1.6.0#06959b4708f9b7b1e94d0f8cc835f3958c077e94"
 
@@ -61,7 +62,7 @@ func fixture(t *testing.T) (*os.Root, handoff) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = root.Close() })
-	h := handoff{Base: testBase, Tag: testTag, Revision: testRev}
+	h := handoff{Base: testBase, Tag: testTag, TagObject: testTagObject, Revision: testRev}
 	for i, name := range files {
 		if err := root.MkdirAll(filepath.Dir(name), 0700); err != nil {
 			t.Fatal(err)
@@ -89,12 +90,15 @@ func encoded(t *testing.T, h handoff) *bytes.Reader {
 
 func TestHandoffValidRoundTrip(t *testing.T) {
 	root, h := fixture(t)
-	if err := apply(root, encoded(t, h), testBase, testTag, testRev); err != nil {
+	if err := apply(root, encoded(t, h), testBase, testTag, testTagObject, testRev); err != nil {
 		t.Fatal(err)
 	}
-	out, err := collect(root, testBase, testTag, testRev)
+	out, err := collect(root, testBase, testTag, testTagObject, testRev)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if out.TagObject != testTagObject {
+		t.Fatal("tag object changed")
 	}
 	for i, f := range out.Files {
 		if f.Path != h.Files[i].Path || !bytes.Equal(f.Data, h.Files[i].Data) {
@@ -138,7 +142,7 @@ func TestHandoffRejectsWithoutWriting(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root, h := fixture(t)
 			change(&h)
-			if err := apply(root, encoded(t, h), testBase, testTag, testRev); err == nil {
+			if err := apply(root, encoded(t, h), testBase, testTag, testTagObject, testRev); err == nil {
 				t.Fatal("invalid handoff accepted")
 			}
 			for _, name := range files {
@@ -173,10 +177,10 @@ func TestHandoffRejectsNonRegularAndExecutableFiles(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := collect(root, testBase, testTag, testRev); err == nil {
+			if _, err := collect(root, testBase, testTag, testTagObject, testRev); err == nil {
 				t.Fatal("invalid source accepted")
 			}
-			if err := apply(root, encoded(t, h), testBase, testTag, testRev); err == nil {
+			if err := apply(root, encoded(t, h), testBase, testTag, testTagObject, testRev); err == nil {
 				t.Fatal("invalid target accepted")
 			}
 			data, err := root.ReadFile(files[0])
@@ -194,7 +198,7 @@ func TestHandoffRejectsMalformedEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{"null", string(data) + " {}", strings.Replace(string(data), `"Base":`, `"Unknown":`, 1)} {
-		if err := apply(root, strings.NewReader(bad), testBase, testTag, testRev); err == nil {
+		if err := apply(root, strings.NewReader(bad), testBase, testTag, testTagObject, testRev); err == nil {
 			t.Fatal("invalid envelope accepted")
 		}
 	}

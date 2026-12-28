@@ -63,8 +63,9 @@ jobs:
             exit 0
           fi
           tag="$(sed -nE '/^upstream_tag = /s/.*"([^"]+)".*/\1/p' compat/rust-harness/Cargo.toml)"
+          tag_object="$(sed -nE 's/^upstream_tag_object = "([^"]+)"$/\1/p' compat/rust-harness/Cargo.toml)"
           rev="$(sed -nE '/^libsignal-protocol = /s/.*rev = "([0-9a-f]+)".*/\1/p' compat/rust-harness/Cargo.toml)"
-          go run ./scripts/upstream-pin-handoff collect "$GITHUB_SHA" "$tag" "$rev" > "$RUNNER_TEMP/upstream-pin.json"
+          go run ./scripts/upstream-pin-handoff collect "$GITHUB_SHA" "$tag" "$tag_object" "$rev" > "$RUNNER_TEMP/upstream-pin.json"
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - name: upload inert compatibility data
@@ -113,11 +114,12 @@ jobs:
           # upstream tag again; if it moved between jobs, fail closed.
           UPSTREAM_METADATA_ONLY=1 scripts/update-upstream-pin.sh
           tag="$(sed -nE '/^upstream_tag = /s/.*"([^"]+)".*/\1/p' compat/rust-harness/Cargo.toml)"
+          tag_object="$(sed -nE 's/^upstream_tag_object = "([^"]+)"$/\1/p' compat/rust-harness/Cargo.toml)"
           rev="$(sed -nE '/^libsignal-protocol = /s/.*rev = "([0-9a-f]+)".*/\1/p' compat/rust-harness/Cargo.toml)"
           input="$RUNNER_TEMP/upstream-pin-handoff/upstream-pin.json"
           test -f "$input" && test ! -L "$input"
           test "$(find "$RUNNER_TEMP/upstream-pin-handoff" -mindepth 1 -maxdepth 1 | wc -l)" -eq 1
-          go run ./scripts/upstream-pin-handoff apply "$GITHUB_SHA" "$tag" "$rev" < "$input"
+          go run ./scripts/upstream-pin-handoff apply "$GITHUB_SHA" "$tag" "$tag_object" "$rev" < "$input"
           test -n "$(git diff --name-only HEAD)"
           test -z "$(git diff --summary HEAD)"
           test -z "$(git ls-files --others --exclude-standard)"
