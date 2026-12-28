@@ -45,6 +45,18 @@ printf '%s\n' '{"packages":[{"name":"rust-harness","metadata":{"libsignal":{"ups
 	if err := os.WriteFile(filepath.Join(binDir, "cargo"), []byte(cargo), 0o700); err != nil { // #nosec G306 -- owner-only executable test dependency.
 		t.Fatal(err)
 	}
+	const gh = `#!/bin/sh
+case "$2" in
+*/git/ref/tags/v0.104.0) printf '%s\n' '{"sha":"1111111111111111111111111111111111111111","type":"tag"}' ;;
+*/git/tags/1111111111111111111111111111111111111111) printf '%s\n' '{"sha":"257105c55a7389ca6b1e85185e2769465e6729f1","type":"commit"}' ;;
+*/git/ref/tags/v0.105.0) printf '%s\n' '{"sha":"3333333333333333333333333333333333333333","type":"tag"}' ;;
+*/git/tags/3333333333333333333333333333333333333333) printf '%s\n' '{"sha":"2222222222222222222222222222222222222222","type":"commit"}' ;;
+*) exit 90 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(binDir, "gh"), []byte(gh), 0o700); err != nil { // #nosec G306 -- owner-only executable test dependency.
+		t.Fatal(err)
+	}
 	return root, script
 }
 
@@ -56,11 +68,18 @@ func runUpstreamPin(t *testing.T, root, script, tag string, extraEnv ...string) 
 	return cmd.CombinedOutput()
 }
 
+func immutablePinManifest() string {
+	manifest := "[package.metadata.libsignal]\nupstream_tag = \"v0.104.0\"\nupstream_tag_object = \"1111111111111111111111111111111111111111\"\n[dependencies]\n"
+	for _, name := range []string{"libsignal-protocol", "libsignal-account-keys", "usernames"} {
+		manifest += name + ` = { git = "https://github.com/signalapp/libsignal", rev = "257105c55a7389ca6b1e85185e2769465e6729f1" }` + "\n"
+	}
+	return manifest
+}
+
 func TestUpstreamPinReadsImmutableReleaseMetadata(t *testing.T) {
-	for _, pin := range []string{`rev = "257105c55a7389ca6b1e85185e2769465e6729f1"`, `tag = "v0.104.0"`} {
-		manifest := `libsignal-protocol = { git = "https://github.com/signalapp/libsignal", ` + pin + " }\n"
+	for _, manifest := range []string{immutablePinManifest(), `libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.104.0" }`} {
 		root, script := upstreamPinFixture(t, manifest)
-		if strings.HasPrefix(pin, "tag") {
+		if !strings.Contains(manifest, "rev =") {
 			if err := os.WriteFile(filepath.Join(root, "bin", "cargo"), []byte("#!/bin/sh\nexit 88\n"), 0o700); err != nil { // #nosec G306 -- owner-only executable test dependency.
 				t.Fatal(err)
 			}
@@ -76,19 +95,48 @@ func TestUpstreamPinReadsImmutableReleaseMetadata(t *testing.T) {
 	}
 }
 
+func TestUpstreamPinRefusesStaleSameTag(t *testing.T) {
+	const rev = "257105c55a7389ca6b1e85185e2769465e6729f1"
+	for _, tc := range []struct{ manifest, want string }{
+		{strings.Replace(immutablePinManifest(), strings.Repeat("1", 40), strings.Repeat("4", 40), 1), "different object or commit"},
+		{strings.ReplaceAll(immutablePinManifest(), rev, strings.Repeat("5", 40)), "different object or commit"},
+		{strings.Replace(immutablePinManifest(), rev, strings.Repeat("6", 40), 1), "inconsistent revision"},
+	} {
+		root, script := upstreamPinFixture(t, tc.manifest)
+		if out, err := runUpstreamPin(t, root, script, "v0.104.0", "UPSTREAM_METADATA_ONLY=1"); err == nil || !strings.Contains(string(out), tc.want) {
+			t.Fatalf("want refusal containing %q, got %v: %s", tc.want, err, out)
+		}
+		raw, err := os.ReadFile(filepath.Join(root, "compat", "rust-harness", "Cargo.toml")) // #nosec G304 -- fixed fixture path.
+		if err != nil || string(raw) != tc.manifest {
+			t.Fatal("stale pin was rewritten")
+		}
+	}
+}
+
+func TestUpstreamPinMovesLegacyTagOnly(t *testing.T) {
+	const manifest = "libsignal-protocol = { tag = \"v0.104.0\" }\n# historical v0.104.0\n"
+	root, script := upstreamPinFixture(t, manifest)
+	out, err := runUpstreamPin(t, root, script, "v0.105.0", "UPSTREAM_METADATA_ONLY=1", "UPSTREAM_REV=unused", "UPSTREAM_TAG_OBJECT=unused")
+	if err != nil {
+		t.Fatalf("legacy update: %v: %s", err, out)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "compat", "rust-harness", "Cargo.toml")) // #nosec G304 -- fixed fixture path.
+	if err != nil || string(raw) != strings.Replace(manifest, "v0.104.0", "v0.105.0", 1) {
+		t.Fatal("legacy update did not change just the dependency tag")
+	}
+}
+
 func TestUpstreamPinMovesAllImmutableDependencies(t *testing.T) {
 	const current = "257105c55a7389ca6b1e85185e2769465e6729f1"
 	const next = "2222222222222222222222222222222222222222"
-	manifest := "[package.metadata.libsignal]\nupstream_tag = \"v0.104.0\"\n[dependencies]\n"
-	for _, name := range []string{"libsignal-protocol", "libsignal-account-keys", "usernames"} {
-		manifest += name + ` = { git = "https://github.com/signalapp/libsignal", rev = "` + current + "\" }\n"
-	}
+	manifest := immutablePinManifest()
 	root, script := upstreamPinFixture(t, manifest)
-	for _, path := range []string{
+	untouched := []string{
 		"README.md", "compat/README.md", "compat/coverage_manifest.json", "compat/coverage_manifest_test.go",
 		"proofreport/report_test.go", "accountkeys/accountkeys_test.go", "usernames/usernames_test.go",
 		"compat/rust-harness/README.md", "compat/session_interop_test.go", ".github/workflows/compat.yml", ".github/workflows/compat-drift.yml",
-	} {
+	}
+	for _, path := range untouched {
 		file := filepath.Join(root, filepath.FromSlash(path))
 		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 			t.Fatal(err)
@@ -96,16 +144,6 @@ func TestUpstreamPinMovesAllImmutableDependencies(t *testing.T) {
 		if err := os.WriteFile(file, []byte("v0.104.0"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-	}
-	const gh = `#!/bin/sh
-case "$2" in
-*/git/ref/tags/*) printf '%s\n' '{"sha":"3333333333333333333333333333333333333333","type":"tag"}' ;;
-*/git/tags/*) printf '%s\n' '{"sha":"2222222222222222222222222222222222222222","type":"commit"}' ;;
-*) exit 90 ;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(root, "bin", "gh"), []byte(gh), 0o700); err != nil { // #nosec G306 -- owner-only executable test dependency.
-		t.Fatal(err)
 	}
 	cargoPath := filepath.Join(root, "bin", "cargo")
 	cargo, err := os.ReadFile(cargoPath) // #nosec G304 -- fixed child of the test-owned temporary directory.
@@ -129,6 +167,9 @@ esac
 	if strings.Count(string(updated), next) != 3 || strings.Contains(string(updated), current) || !strings.Contains(string(updated), `upstream_tag = "v0.105.0"`) {
 		t.Fatal("updater did not move all three libsignal revisions and release metadata together")
 	}
+	if !strings.Contains(string(updated), `upstream_tag_object = "3333333333333333333333333333333333333333"`) {
+		t.Fatal("missing annotated release object")
+	}
 	// Rewind the trusted manifest and replay only deterministic metadata.
 	if err := os.WriteFile(filepath.Join(root, "compat", "rust-harness", "Cargo.toml"), []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
@@ -144,10 +185,10 @@ esac
 	if err != nil || !bytes.Equal(replayed, updated) {
 		t.Fatal("trusted metadata replay differs from generation")
 	}
-	for _, name := range []string{".github/workflows/compat.yml", ".github/workflows/compat-drift.yml"} {
-		raw, err := os.ReadFile(filepath.Join(root, name)) // #nosec G304 -- fixed workflow fixture paths in the test-owned directory.
+	for _, name := range untouched {
+		raw, err := os.ReadFile(filepath.Join(root, name)) // #nosec G304 -- fixed fixture paths in the test-owned directory.
 		if err != nil || string(raw) != "v0.104.0" {
-			t.Fatal("updater modified workflow files")
+			t.Fatalf("updater changed %s", name)
 		}
 	}
 }

@@ -79,17 +79,8 @@ func TestUpstreamPinAutomationRegeneratesAllVectorBackedDomains(t *testing.T) {
 			t.Fatalf("update-upstream-pin.sh does not regenerate %s", domain)
 		}
 	}
-	for _, path := range []string{
-		"compat/coverage_manifest.json",
-		"compat/coverage_manifest_test.go",
-		"proofreport/report_test.go",
-		"accountkeys/accountkeys_test.go",
-		"usernames/usernames_test.go",
-	} {
-		if !strings.Contains(script, path) {
-			t.Fatalf("update-upstream-pin.sh does not update %s during repin", path)
-		}
-	}
+	// TestUpstreamPinMovesAllImmutableDependencies checks that historical
+	// coverage and test files stay unchanged when the harness pin moves.
 	for _, pkg := range []string{"./compat/", "./proofreport", "./accountkeys", "./usernames"} {
 		if !strings.Contains(script, pkg) {
 			t.Fatalf("update-upstream-pin.sh does not run proof coverage tests for %s", pkg)

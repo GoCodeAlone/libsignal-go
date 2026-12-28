@@ -67,12 +67,11 @@ target, so that the interop gate is meaningful and reproducible.
   The committed vectors are byte-identical across the re-pin (the protos, the
   `spqr` v1.5.1 pin, and `libcrux-ml-kem` 0.0.8 are unchanged from v0.91.0), and
   the live Rust↔Go interop passes both roles with SPQR on the wire.
-- **Current oracle:** the development-only Rust harness is pinned to the
-  immutable **libsignal v0.104.0** commit, with SPQR 1.6.0 and libcrux 0.0.10.
-  Account-key, PIN master-key, media-key, and MFA metadata vectors are refreshed
-  against this pin. The remaining committed vectors and global proof-report
-  baseline retain their original provenance until the full parity refresh;
-  changing the oracle dependency is not itself a full protocol upgrade.
+- **Current oracle:** [Cargo.toml](compat/rust-harness/Cargo.toml) pins the
+  development harness. Historical fixtures retain SPQR 1.6.0 and
+  libcrux-ml-kem 0.0.10. Account-key vectors retain the v0.96.4 legacy cases
+  and the v0.104.0 additions. A dependency update alone leaves the global
+  proof baseline and per-fixture provenance unchanged.
 
 The rationale, alternatives considered, and the exact pin boundary are recorded
 in [`decisions/0001-spqr-staged-compat.md`](decisions/0001-spqr-staged-compat.md).
@@ -87,8 +86,9 @@ scope, with only an inactive ML-KEM-1024 metadata fix touching protocol code.
 The scheduled [`upstream-pin`](.github/workflows/upstream-pin.yml) workflow
 checks `signalapp/libsignal` releases weekly and opens a PR when the pinned Rust
 compat harness is behind. The PR updates `compat/rust-harness`, regenerates the
-current libsignal oracle vectors, and runs the live Rust-harness interop tests.
-It preserves independently pinned historical and focused SPQR fixtures.
+nine domains listed in [the updater](scripts/update-upstream-pin.sh), and runs
+the live Rust-harness interop tests. It leaves account-key fixtures and
+independently pinned historical and focused SPQR fixtures unchanged.
 Generation has read-only repository access and no workload identity. The independent publisher uses a private organization GitHub App
 installed only on this repository, with contents and pull-request write access
 and metadata read. Set the nonsecret repository Actions variable
