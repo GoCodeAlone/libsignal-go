@@ -15,21 +15,21 @@ version = "0.1.0"
 edition = "2021"
 
 [package.metadata.libsignal]
-upstream_tag = "v0.104.0"
+upstream_tag = "v0.110.0"
 
 # Prevent this crate from being pulled into any parent workspace.
 [workspace]
 members = ["."]
 
 [dependencies]
-# The oracle is pinned to the peeled v0.104.0 release commit. The annotated
+# The oracle is pinned to the peeled v0.110.0 release commit. The annotated
 # tag object is 03b9987415e6dcb3d83dfde6a16b52d2b59a7b44. The rand stack must
 # match upstream's (rand 0.9 family) so a seeded
 # ChaCha20Rng satisfies the rand_core 0.9 CryptoRng/RngCore bounds the libsignal
 # APIs take.
-libsignal-protocol = { git = "https://github.com/signalapp/libsignal", rev = "257105c55a7389ca6b1e85185e2769465e6729f1", package = "libsignal-protocol" }
-libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", rev = "257105c55a7389ca6b1e85185e2769465e6729f1", package = "libsignal-account-keys" }
-usernames = { git = "https://github.com/signalapp/libsignal", rev = "257105c55a7389ca6b1e85185e2769465e6729f1", package = "usernames" }
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal", rev = "8e12b1526f34313ca1d5a59dcea355e47caecde8", package = "libsignal-protocol" }
+libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", rev = "8e12b1526f34313ca1d5a59dcea355e47caecde8", package = "libsignal-account-keys" }
+usernames = { git = "https://github.com/signalapp/libsignal", rev = "8e12b1526f34313ca1d5a59dcea355e47caecde8", package = "usernames" }
 rand = "0.9"
 rand_chacha = "0.9"
 rand_core = "0.9"
@@ -39,7 +39,7 @@ rand_core = "0.9"
 futures-util = "0.3"
 # Crypto primitives for the hkdf domain: the chain/root/message-key and
 # pqxdh-secret derivations are pub(crate) upstream, so the harness reproduces
-# them against the same crate versions, matching the v0.104.0 source.
+# them against the same crate versions, matching the v0.110.0 source.
 hkdf = "0.13"
 hmac = "0.13"
 sha2 = "0.11"
@@ -67,7 +67,7 @@ futures = "0.3"
 # host-independent and free of the cryspen/libcrux#1275 byte-swap (which the Go
 # port handles defensively regardless — see gen_mlkem_incremental).
 libcrux-ml-kem = { version = "=0.0.10", default-features = false, features = ["incremental", "mlkem768", "alloc"] }
-# Historical SPQR v1.6 oracle, pinned to the SAME rev libsignal v0.104.0 pulls in transitively
+# Historical SPQR v1.6 oracle, pinned to the SAME rev libsignal v0.110.0 pulls in transitively
 # (git tag v1.6.0; exact commit recorded in Cargo.lock), with `test-utils`
 # enabled. test-utils is a dependency-free feature flag that re-exports SPQR's
 # otherwise pub(crate) `encoding` module (GF16 + the polynomial chunk
