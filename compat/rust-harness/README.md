@@ -10,7 +10,7 @@ Compatibility harness that wraps upstream
 behavioral reference oracle for the pure-Go port. It is a **dev/CI-only** crate:
 nothing in the Go module depends on it, and it is not published.
 
-The upstream dependencies are pinned to the peeled **`v0.104.0`** release commit
+The upstream dependencies are pinned to the peeled **`v0.110.0`** release commit
 `257105c55a7389ca6b1e85185e2769465e6729f1` (annotated tag object
 `03b9987415e6dcb3d83dfde6a16b52d2b59a7b44`, unsigned). This includes
 `libsignal-protocol`, `usernames`, and `libsignal-account-keys`, plus their
@@ -40,7 +40,7 @@ If `protoc` is installed somewhere off `PATH`, point the build at it with the
 
 ## Toolchain
 
-`rust-toolchain.toml` pins Rust `1.98.1`, matching upstream `v0.104.0`'s root
+`rust-toolchain.toml` pins Rust `1.98.1`, matching upstream `v0.110.0`'s root
 `rust-toolchain`. With working rustup proxies it is selected automatically.
 When Homebrew binaries take precedence, selecting Cargo alone can still run
 Homebrew's `rustc`; explicitly select the compiler and documentation tool too:
@@ -158,7 +158,7 @@ inputs against SPQR v1.7.1, pinned to commit
 `9b848ebbdc8d27571859806d2d55a56206d95dd3`, and adds five cases for the
 upward-version floor and the epoch-zero empty-key retention horizon. A key
 of `null` means no message key. The historical library oracle remains pinned
-at libsignal v0.104.0, and v1.6.0 remains the chunk/ML-KEM reference.
+at libsignal v0.110.0, and v1.6.0 remains the chunk/ML-KEM reference.
 The newer oracle qualifies only these receive controls, not full SPQR v1.7.1
 or libsignal v0.110.0 compatibility.
 
@@ -217,7 +217,7 @@ only splitting the upstream 64-byte media key into two 32-byte halves is local.
 The legacy `domain`, `seed`, `cases` fields (`entropy_pool`, `svr_key`,
 `backup_key`, `aci`, `backup_id`), and `pin_cases` fields (`pin`, `salt`,
 `access_key`) retain their original values and v0.96.4 provenance. `_note`
-identifies these legacy fields separately from the new v0.104.0 oracle additions
+identifies these legacy fields separately from the new v0.110.0 oracle additions
 and records the annotated tag object and peeled commit. The historical seed is
 an input identifier, not a claim that new vectors came from v0.96.4.
 
@@ -296,5 +296,5 @@ The chain-key / root-key / message-keys / pqxdh-secret derivations are
 `pub(crate)` upstream, so the harness reproduces them with the same pinned
 crate versions (`hkdf`, `hmac`, `sha2` — matching upstream's pins). The formulas
 are taken verbatim from `rust/protocol/src/ratchet/keys.rs` and `ratchet.rs` at
-the v0.104.0 commit, which remains the contract.
+the v0.110.0 commit, which remains the contract.
 Every other domain calls the genuine public API.

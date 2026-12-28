@@ -4,7 +4,7 @@
 //go:build interop
 
 // Session interop: drives a full PQXDH / Double Ratchet conversation between the
-// pure-Go session layer and the genuine upstream session API (v0.104.0) exposed
+// pure-Go session layer and the genuine upstream session API (v0.110.0) exposed
 // by the Rust harness over JSON-RPC. This is the protocol's core cross-impl
 // proof — both impls must agree on the handshake and on every message key,
 // including out-of-order and skipped-key delivery, in BOTH role assignments
